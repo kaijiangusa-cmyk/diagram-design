@@ -268,48 +268,11 @@ def keywords(title: str) -> list:
     return words[:6]
 
 
-class _CliStdin:
-    """Decode CLI stdin as strict UTF-8, falling back to the original codepage."""
-
-    def __init__(self, stream) -> None:
-        self._stream = stream
-
-    def read(self) -> str:
-        raw = self._stream.buffer.read()
-        try:
-            text = raw.decode("utf-8", errors="strict")
-        except UnicodeDecodeError:
-            text = raw.decode(getattr(self._stream, "encoding", None) or "utf-8", errors="replace")
-        return text.replace("\r\n", "\n").replace("\r", "\n")
-
-    def __getattr__(self, name: str):
-        return getattr(self._stream, name)
-
-
-def _configure_stdio_utf8() -> None:
-    """Use UTF-8 for CLI stdio even when Windows selects a legacy codepage."""
-    for stream, errors in (
-        (sys.stdout, "strict"),
-        (sys.stderr, "replace"),
-    ):
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            reconfigure(encoding="utf-8", errors=errors)
-    if getattr(sys.stdin, "buffer", None) is not None:
-        sys.stdin = _CliStdin(sys.stdin)
-
-
 def gh_ready() -> str | None:
     """None when gh is installed and logged in, else the reason it can't be used."""
     if not shutil.which("gh"):
         return "gh is not installed"
-    result = subprocess.run(
-        ["gh", "auth", "status"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    result = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
     if result.returncode != 0:
         return "gh is not logged in"
     return None
@@ -328,8 +291,6 @@ def find_duplicates(title: str) -> list | None:
         ],
         capture_output=True,
         text=True,
-        encoding="utf-8",
-        errors="replace",
     )
     if result.returncode != 0:
         return None
@@ -374,13 +335,7 @@ def submit(draft: dict) -> int:
     argv = ["gh", "issue", "create", "--repo", REPO, "--title", draft["title"], "--body", draft["body"]]
     for label in draft["labels"]:
         argv += ["--label", label]
-    result = subprocess.run(
-        argv,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    result = subprocess.run(argv, capture_output=True, text=True)
     if result.returncode != 0:
         print(f"Not filed: gh issue create failed: {scrub(result.stderr.strip())[0]}")
         print("Open this prefilled link to file it:")
@@ -390,22 +345,15 @@ def submit(draft: dict) -> int:
     return 0
 
 
-def print_draft(draft: dict, *, check_duplicates: bool) -> None:
+def print_draft(draft: dict, duplicates: list | None) -> None:
     print(f"Title: {draft['title']}")
     print(f"Labels: {', '.join(draft['labels'])}")
     print("Body:")
     print(draft["body"])
     scrubbed = ", ".join(f"{count} {kind}" for kind, count in sorted(draft["scrubbed"].items()))
     print(f"Scrubbed: {scrubbed or 'nothing'}")
-    if not check_duplicates:
-        print("Duplicate check skipped. Use --check-duplicates with gh to search GitHub.")
-        return
-    if not keywords(draft["title"]):
-        print("Duplicate check skipped. Add a descriptive word to the title.")
-        return
-    duplicates = find_duplicates(draft["title"])
     if duplicates is None:
-        print("Duplicate search failed. Check that gh is installed and signed in with gh auth status.")
+        print("Duplicate check skipped: gh is not available. Search open issues before filing.")
     elif duplicates:
         print("Possible duplicates (comment on one of these instead if it is the same problem):")
         for issue in duplicates:
@@ -442,7 +390,6 @@ def main(argv: list | None = None) -> int:
             sub.add_argument("--proposal", default="", help="proposed solution")
             sub.add_argument("--scope", required=True, choices=FEATURE_SCOPES)
         sub.add_argument("--file", help="diagram file involved; only its name is included")
-        sub.add_argument("--check-duplicates", action="store_true", help="search GitHub using words from the scrubbed title")
         sub.add_argument("--submit", action="store_true", help="file it with gh instead of only printing the draft")
     args = parser.parse_args(argv)
 
@@ -456,7 +403,7 @@ def main(argv: list | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print_draft(draft, check_duplicates=args.check_duplicates)
+    print_draft(draft, find_duplicates(draft["title"]))
     if args.submit:
         print()
         return submit(draft)
@@ -464,5 +411,4 @@ def main(argv: list | None = None) -> int:
 
 
 if __name__ == "__main__":
-    _configure_stdio_utf8()
     sys.exit(main())

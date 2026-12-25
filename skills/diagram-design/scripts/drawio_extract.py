@@ -386,13 +386,10 @@ def parse_page(diagram: ET.Element, index: int) -> Page:
     if model is None:
         text = (diagram.text or "").strip()
         inflated = _inflate(text) if text else None
-        if inflated is None:
+        if not inflated:
             return page
         _reject_unsafe_xml(inflated, f"page {index}")
-        try:
-            model = ET.fromstring(inflated)
-        except ET.ParseError as exc:
-            _fail(f"page {index}: malformed XML ({exc})")
+        model = ET.fromstring(inflated)
         if model.tag != "mxGraphModel":
             found = model.find(".//mxGraphModel")
             if found is None:
